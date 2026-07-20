@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to check if an email address exists without sending an email | Email Mailbox Verification API (SMTP Handshake)</title>
+<meta name="description" content="Check if an email address really exists before you send. Live MX lookup + SMTP RCPT-TO handshake over residential IPs, with catch-all detection and risk scoring.">
+<link rel="canonical" href="https://parrotapi.github.io/smtp-mailbox-verification/">
+<meta property="og:title" content="How to check if an email address exists without sending an email">
+<meta property="og:description" content="Check if an email address really exists before you send. Live MX lookup + SMTP RCPT-TO handshake over residential IPs, with catch-all detection and risk scoring.">
+<meta property="og:type" content="article">
+<style>
+  body{max-width:760px;margin:0 auto;padding:2rem 1.2rem;font:16px/1.65 -apple-system,Segoe UI,Roboto,sans-serif;color:#1a1a1a}
+  h1{font-size:2rem;line-height:1.2}h2{margin-top:2rem}
+  pre{background:#0d1117;color:#e6edf3;padding:1rem;border-radius:8px;overflow-x:auto;font-size:13px}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  a.cta{display:inline-block;background:#2563eb;color:#fff;padding:.7rem 1.2rem;border-radius:8px;text-decoration:none;font-weight:600}
+  @media(prefers-color-scheme:dark){body{background:#0b0d10;color:#e6edf3}a{color:#6ea8fe}}
+</style>
+</head>
+<body>
+<h1>How to check if an email address exists without sending an email</h1>
+<p><a class="cta" href="https://rapidapi.com/parrotapi-parrotapi-default/api/email-mailbox-verification-api-smtp-handshake">Get a free API key on RapidAPI →</a></p>
+<h2>The problem: syntax checks don't catch dead mailboxes</h2>
+<p>Most signup forms validate email addresses with a regex, and most of them stop there. But a syntactically perfect address like <strong>ceo@totally-real-company.com</strong> can still point at a domain with no mail server, a deleted employee account, or a disposable inbox that expires in ten minutes. You discover this only when the message hard-bounces — and mailbox providers track your bounce rate. Sustain a few percent of hard bounces and Gmail and Outlook quietly start routing everything you send, including mail to real customers, to spam.</p>
+<p>The obvious fix — send a confirmation email and see what happens — is itself a send, so it still generates the bounce you were trying to avoid. What you actually want is to ask the receiving mail server whether the mailbox exists <em>without</em> delivering anything.</p>
+<h2>How SMTP mailbox verification works</h2>
+<p>Mail servers already have a mechanism for this. When one server delivers mail to another, it looks up the recipient domain's <strong>MX records</strong> in DNS, connects to the listed host, and issues a sequence of SMTP commands: <code>HELO</code>, <code>MAIL FROM</code>, then <code>RCPT TO:&lt;jane.doe@gmail.com&gt;</code>. The receiving server answers the RCPT TO with an accept or reject <em>before any message content is transmitted</em>. A verifier simply performs this handshake and disconnects before sending data — the mailbox owner never sees anything, and no bounce is generated.</p>
+<p>Doing this yourself is harder than it sounds. Nearly every cloud provider blocks outbound port 25, and even if yours doesn't, major providers reject or greylist SMTP connections from datacenter IP ranges on sight — which is why DIY verifiers and many hosted ones return a wall of <code>unknown</code>s for Gmail and Outlook addresses. This API routes its handshakes through <strong>residential IPs</strong>, so the receiving server treats the connection like ordinary mail traffic and gives a real answer.</p>
+<h2>Step 1: verify a single address</h2>
+<p>One call does the whole pipeline — syntax parse, MX resolution, and the live handshake:</p>
+<p><code>GET /verify?email=jane.doe@gmail.com</code></p>
+<p>The response gives you a <strong>deliverability status</strong> — <code>deliverable</code>, <code>undeliverable</code>, <code>risky</code>, <code>unknown</code>, or <code>invalid</code> — alongside a 0–100 risk score, a catch-all flag, the parsed local part and domain, the MX hosts found, and risk flags for disposable domains, role accounts (<code>info@</code>, <code>sales@</code>), missing MX, and free webmail. If you only need a fast pre-check without the network round trip, <code>/syntax</code> validates the address format alone and <code>/mx</code> returns just the domain's mail hosts.</p>
+<h2>Step 2: act on the status, not just the score</h2>
+<ul>
+<li><strong>deliverable</strong> — the server accepted the exact mailbox. Safe to send.</li>
+<li><strong>undeliverable / invalid</strong> — reject at signup, or drop from your list. Sending will hard-bounce.</li>
+<li><strong>risky</strong> — the mailbox exists but something is off: a disposable domain, a role account, or a <strong>catch-all domain</strong>. Check the flags to see which.</li>
+<li><strong>unknown</strong> — the server wouldn't give a definitive answer (often greylisting). Retry later or fall back to double opt-in; don't treat it as dead.</li>
+</ul>
+<h2>Edge cases to watch for</h2>
+<p><strong>Catch-all domains</strong> are the big one. Some domains accept RCPT TO for <em>every</em> address, so "accepted" proves nothing. The response flags these explicitly — treat a catch-all accept as unverified rather than deliverable, and lean on the risk score. <strong>Role accounts</strong> like <code>support@</code> usually exist but rarely belong to the person you think you're emailing, which matters for cold outreach. And for list cleaning, don't loop over <code>/verify</code> one address at a time — <code>POST /verify-batch</code> handles up to 100 addresses per call.</p>
+<h2>FAQ</h2>
+<p><strong>Will the person know their address was verified?</strong> No. The handshake ends before any message data is sent; nothing arrives in the inbox and no bounce is created.</p>
+<p><strong>Why do other checkers return "unknown" for addresses this API resolves?</strong> Their handshakes originate from datacenter IPs that Gmail, Outlook, and Yahoo block or greylist. Residential routing gets a genuine SMTP response.</p>
+<p><strong>Should I block signups on "risky"?</strong> Usually not outright — route them to email confirmation instead. Reserve hard rejection for <code>undeliverable</code>, <code>invalid</code>, and disposable-domain flags.</p>
+<h2>Copy-paste code</h2>
+<p>Calling <code>email-mailbox-verification-api-smtp-handshake.p.rapidapi.com</code> — replace <code>YOUR_RAPIDAPI_KEY</code> with your key.</p>
+<h3>cURL</h3><pre><code>curl --request GET \
+  --url 'https://email-mailbox-verification-api-smtp-handshake.p.rapidapi.com/verify?email=jane.doe%40gmail.com' \
+  --header 'X-RapidAPI-Key: YOUR_RAPIDAPI_KEY' \
+  --header 'X-RapidAPI-Host: email-mailbox-verification-api-smtp-handshake.p.rapidapi.com'</code></pre>
+<h3>Python</h3><pre><code>import requests
+
+url = "https://email-mailbox-verification-api-smtp-handshake.p.rapidapi.com/verify"
+querystring = {"email": "jane.doe@gmail.com"}
+headers = {
+    "X-RapidAPI-Key": "YOUR_RAPIDAPI_KEY",
+    "X-RapidAPI-Host": "email-mailbox-verification-api-smtp-handshake.p.rapidapi.com",
+}
+
+response = requests.get(url, headers=headers, params=querystring)
+print(response.json())</code></pre>
+<h3>JavaScript (fetch)</h3><pre><code>const url = 'https://email-mailbox-verification-api-smtp-handshake.p.rapidapi.com/verify?email=jane.doe%40gmail.com';
+const options = {
+  method: 'GET',
+  headers: {
+    'X-RapidAPI-Key': 'YOUR_RAPIDAPI_KEY',
+    'X-RapidAPI-Host': 'email-mailbox-verification-api-smtp-handshake.p.rapidapi.com',
+  },
+};
+
+const response = await fetch(url, options);
+console.log(await response.json());</code></pre>
+<h3>Node.js (axios)</h3><pre><code>import axios from 'axios';
+
+const options = {
+  method: 'GET',
+  url: 'https://email-mailbox-verification-api-smtp-handshake.p.rapidapi.com/verify',
+  params: {email: 'jane.doe@gmail.com'},
+  headers: {
+    'X-RapidAPI-Key': 'YOUR_RAPIDAPI_KEY',
+    'X-RapidAPI-Host': 'email-mailbox-verification-api-smtp-handshake.p.rapidapi.com',
+  },
+};
+
+const { data } = await axios.request(options);
+console.log(data);</code></pre>
+<hr>
+<p>Powered by the <a href="https://rapidapi.com/parrotapi-parrotapi-default/api/email-mailbox-verification-api-smtp-handshake">Email Mailbox Verification API (SMTP Handshake)</a> API on RapidAPI.</p>
+</body>
+</html>
